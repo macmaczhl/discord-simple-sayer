@@ -5,14 +5,13 @@ import {
   InteractionResponseType,
   MessageComponentTypes,
   ButtonStyleTypes,
+  verifyKeyMiddleware,
 } from 'discord-interactions';
-import { VerifyDiscordRequest } from '../utils.js';
 
 // Create and configure express app
 const app = express();
-app.use(express.json({ verify: VerifyDiscordRequest(process.env.PUBLIC_KEY) }));
 
-app.post('/interactions', function (req, res) {
+app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), function (req, res) {
   // Interaction type and data
   const { type, data } = req.body;
   /**
@@ -25,9 +24,13 @@ app.post('/interactions', function (req, res) {
       return res.send({
         type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {
-          content: 'A message with a button',
+          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
           // Buttons are inside of action rows
           components: [
+            {
+              type: MessageComponentTypes.TEXT_DISPLAY,
+              content: 'A message with a button',
+            },
             {
               type: MessageComponentTypes.ACTION_ROW,
               components: [

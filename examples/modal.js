@@ -4,14 +4,13 @@ import {
   InteractionType,
   InteractionResponseType,
   MessageComponentTypes,
+  verifyKeyMiddleware,
 } from 'discord-interactions';
-import { VerifyDiscordRequest } from '../utils.js';
 
 // Create and configure express app
 const app = express();
-app.use(express.json({ verify: VerifyDiscordRequest(process.env.PUBLIC_KEY) }));
 
-app.post('/interactions', function (req, res) {
+app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), function (req, res) {
   // Interaction type and data
   const { type, data } = req.body;
   /**
@@ -22,7 +21,7 @@ app.post('/interactions', function (req, res) {
     if (data.name === 'test') {
       // Send a modal as response
       return res.send({
-        type: InteractionResponseType.APPLICATION_MODAL,
+        type: InteractionResponseType.MODAL,
         data: {
           custom_id: 'my_modal',
           title: 'Modal title',
@@ -32,7 +31,7 @@ app.post('/interactions', function (req, res) {
               type: MessageComponentTypes.ACTION_ROW,
               components: [
                 {
-                  // See https://discord.com/developers/docs/interactions/message-components#text-inputs-text-input-structure
+                  // See https://discord.com/developers/docs/components/reference#text-input
                   type: MessageComponentTypes.INPUT_TEXT,
                   custom_id: 'my_text',
                   style: 1,
@@ -61,7 +60,7 @@ app.post('/interactions', function (req, res) {
   /**
    * Handle modal submissions
    */
-  if (type === InteractionType.APPLICATION_MODAL_SUBMIT) {
+  if (type === InteractionType.MODAL_SUBMIT) {
     // custom_id of modal
     const modalId = data.custom_id;
     // user ID of member who filled out modal

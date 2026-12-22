@@ -4,14 +4,13 @@ import {
   InteractionType,
   InteractionResponseType,
   MessageComponentTypes,
+  verifyKeyMiddleware,
 } from 'discord-interactions';
-import { VerifyDiscordRequest } from '../utils.js';
 
 // Create and configure express app
 const app = express();
-app.use(express.json({ verify: VerifyDiscordRequest(process.env.PUBLIC_KEY) }));
 
-app.post('/interactions', function (req, res) {
+app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), function (req, res) {
   // Interaction type and data
   const { type, data } = req.body;
   /**
@@ -24,9 +23,13 @@ app.post('/interactions', function (req, res) {
       return res.send({
         type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {
-          content: 'A message with a button',
+          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
           // Selects are inside of action rows
           components: [
+            {
+              type: MessageComponentTypes.TEXT_DISPLAY,
+              content: 'What is your object of choice?',
+            },
             {
               type: MessageComponentTypes.ACTION_ROW,
               components: [
@@ -34,7 +37,7 @@ app.post('/interactions', function (req, res) {
                   type: MessageComponentTypes.STRING_SELECT,
                   // Value for your app to identify the select menu interactions
                   custom_id: 'my_select',
-                  // Select options - see https://discord.com/developers/docs/interactions/message-components#select-menu-object-select-option-structure
+                  // Select options - see https://discord.com/developers/docs/components/reference#string-select
                   options: [
                     {
                       label: 'Option #1',

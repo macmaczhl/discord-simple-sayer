@@ -6,24 +6,24 @@ import {
   InteractionResponseFlags,
   MessageComponentTypes,
   ButtonStyleTypes,
+  verifyKeyMiddleware,
 } from 'discord-interactions';
-import { VerifyDiscordRequest, getRandomEmoji, DiscordRequest } from './utils.js';
+import { getRandomEmoji, DiscordRequest } from './utils.js';
 import { getShuffledOptions, getResult } from './game.js';
 
 // Create an express app
 const app = express();
 // Get port, or default to 3000
 const PORT = process.env.PORT || 3000;
-// Parse request body and verifies incoming requests using discord-interactions package
-app.use(express.json({ verify: VerifyDiscordRequest(process.env.PUBLIC_KEY) }));
 
 // Store for in-progress games. In production, you'd want to use a DB
 const activeGames = {};
 
 /**
  * Interactions endpoint URL where Discord will send HTTP requests
+ * Parse request body and verifies incoming requests using discord-interactions package
  */
-app.post('/interactions', async function (req, res) {
+app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async function (req, res) {
   // Interaction type and data
   const { type, id, data } = req.body;
 
@@ -47,14 +47,24 @@ app.post('/interactions', async function (req, res) {
       return res.send({
         type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {
-          // Fetches a random emoji to send from a helper function
-          content: 'hello world ' + getRandomEmoji(),
+          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
+          components: [
+            {
+              type: MessageComponentTypes.TEXT_DISPLAY,
+              // Fetches a random emoji to send from a helper function
+              content: `hello world ${getRandomEmoji()}`
+            }
+          ]
         },
       });
     }
+
     // "challenge" command
     if (name === 'challenge' && id) {
-      const userId = req.body.member.user.id;
+      // Interaction context
+      const context = req.body.context;
+      // User ID is in user field for (G)DMs, and member for servers
+      const userId = context === 0 ? req.body.member.user.id : req.body.user.id;
       // User's object choice
       const objectName = req.body.data.options[0].value;
 
@@ -67,9 +77,13 @@ app.post('/interactions', async function (req, res) {
       return res.send({
         type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {
-          // Fetches a random emoji to send from a helper function
-          content: `Rock papers scissors challenge from <@${userId}>`,
+          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
           components: [
+            {
+              type: MessageComponentTypes.TEXT_DISPLAY,
+              // Fetches a random emoji to send from a helper function
+              content: `Rock papers scissors challenge from <@${userId}>`,
+            },
             {
               type: MessageComponentTypes.ACTION_ROW,
               components: [
@@ -86,11 +100,14 @@ app.post('/interactions', async function (req, res) {
         },
       });
     }
+
+    console.error(`unknown command: ${name}`);
+    return res.status(400).json({ error: 'unknown command' });
   }
 
   /**
    * Handle requests from interactive components
-   * See https://discord.com/developers/docs/interactions/message-components#responding-to-a-component-interaction
+   * See https://discord.com/developers/docs/components/using-message-components#using-message-components-with-interactions
    */
   if (type === InteractionType.MESSAGE_COMPONENT) {
     // custom_id set in payload when sending message component
@@ -105,10 +122,13 @@ app.post('/interactions', async function (req, res) {
         await res.send({
           type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
           data: {
-            content: 'What is your object of choice?',
             // Indicates it'll be an ephemeral message
-            flags: InteractionResponseFlags.EPHEMERAL,
+            flags: InteractionResponseFlags.EPHEMERAL | InteractionResponseFlags.IS_COMPONENTS_V2,
             components: [
+              {
+                type: MessageComponentTypes.TEXT_DISPLAY,
+                content: 'What is your object of choice?',
+              },
               {
                 type: MessageComponentTypes.ACTION_ROW,
                 components: [
@@ -133,8 +153,11 @@ app.post('/interactions', async function (req, res) {
       const gameId = componentId.replace('select_choice_', '');
 
       if (activeGames[gameId]) {
+        // Interaction context
+        const context = req.body.context;
         // Get user ID and object choice for responding user
-        const userId = req.body.member.user.id;
+        // User ID is in user field for (G)DMs, and member for servers
+        const userId = context === 0 ? req.body.member.user.id : req.body.user.id;
         const objectName = data.values[0];
         // Calculate result from helper function
         const resultStr = getResult(activeGames[gameId], {
@@ -151,14 +174,26 @@ app.post('/interactions', async function (req, res) {
           // Send results
           await res.send({
             type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-            data: { content: resultStr },
+            data: { 
+              flags: InteractionResponseFlags.IS_COMPONENTS_V2,
+              components: [
+                {
+                  type: MessageComponentTypes.TEXT_DISPLAY,
+                  content: resultStr
+                }
+              ]
+             },
           });
           // Update ephemeral message
           await DiscordRequest(endpoint, {
             method: 'PATCH',
             body: {
-              content: 'Nice choice ' + getRandomEmoji(),
-              components: [],
+              components: [
+                {
+                  type: MessageComponentTypes.TEXT_DISPLAY,
+                  content: 'Nice choice ' + getRandomEmoji()
+                }
+              ],
             },
           });
         } catch (err) {
@@ -166,7 +201,12 @@ app.post('/interactions', async function (req, res) {
         }
       }
     }
+    
+    return;
   }
+
+  console.error('unknown interaction type', type);
+  return res.status(400).json({ error: 'unknown interaction type' });
 });
 
 app.listen(PORT, () => {
