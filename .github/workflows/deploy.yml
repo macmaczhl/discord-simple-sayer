@@ -43,13 +43,11 @@ jobs:
         id: secrets
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
           missing=0
-          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_APP_DIR DEPLOY_KNOWN_HOSTS; do
+          for name in DEPLOY_HOST DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
             if [ -z "${!name}" ]; then
               echo "Repository secret ${name} is not set."
               missing=1
@@ -79,14 +77,11 @@ jobs:
         if: steps.secrets.outputs.configured == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
         run: |
           port=${DEPLOY_PORT:-22}
-          remote_dir=$(printf '%q' "$DEPLOY_APP_DIR")
           ssh -i ~/.ssh/deploy_key -p "$port" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd ${remote_dir} && ./scripts/deploy.sh"
+            "discord-sayer@$DEPLOY_HOST" \
+            "cd /home/discord-sayer && ./scripts/deploy.sh"

@@ -4,11 +4,14 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-APP_DIR=${DEPLOY_APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}
+# Production checkout is the discord-sayer home directory on Linux.
+DEFAULT_APP_DIR=/home/discord-sayer
+APP_DIR=${DEPLOY_APP_DIR:-$DEFAULT_APP_DIR}
 REMOTE=${DEPLOY_REMOTE:-origin}
 BRANCH=${DEPLOY_BRANCH:-main}
 SERVICE=${DEPLOY_SERVICE:-discord-simple-sayer}
 ENV_FILE=${DEPLOY_ENV_FILE:-$APP_DIR/.env}
+BOT_USER=discord-sayer
 REQUIRED_NODE_MAJOR=22
 REQUIRED_NODE_MINOR=12
 
@@ -26,6 +29,7 @@ usage() {
 Usage: scripts/deploy.sh
 
 Fetch origin/main, install dependencies, run tests, and restart the bot service.
+Default checkout: /home/discord-sayer (the discord-sayer user's home).
 Keeps the local .env file. Override paths with DEPLOY_APP_DIR, DEPLOY_ENV_FILE,
 DEPLOY_REMOTE, DEPLOY_BRANCH, and DEPLOY_SERVICE.
 
@@ -57,6 +61,10 @@ fi
 
 [[ -d "$APP_DIR/.git" ]] || die "APP_DIR is not a git checkout: $APP_DIR"
 [[ -f "$ENV_FILE" ]] || die "missing env file: $ENV_FILE (copy .env.sample and keep it off git)"
+
+if [[ -z "${DEPLOY_APP_DIR:-}" && $(id -un) != "$BOT_USER" && $(id -u) -ne 0 ]]; then
+  die "run as ${BOT_USER} so the checkout in ${DEFAULT_APP_DIR} stays owned by that user"
+fi
 
 env_value() {
   local key=$1

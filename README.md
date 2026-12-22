@@ -78,7 +78,7 @@ node scripts/generate-join-sound.js
 
 ## Deploy
 
-See [docs/deploy.md](docs/deploy.md) for installing the bot on one machine, keeping `.env` off git, running it under systemd, and deploying `main` after tests pass. Machine-specific values are placeholders until the host OS, clone path, and SSH reachability are known.
+See [docs/deploy.md](docs/deploy.md) for installing the bot on Linux as user `discord-sayer` in `/home/discord-sayer`, keeping `.env` off git, running it under systemd, and deploying `main` over SSH from GitHub Actions after tests pass. Host, port, SSH key, Node path, and `known_hosts` stay placeholders until those values are known.
 
 ## Tests
 
@@ -99,11 +99,14 @@ npm test
 ├── assets/join.wav        -> bundled join sound
 ├── scripts/generate-join-sound.js
 ├── scripts/deploy.sh       -> pull main, test, and restart the bot
-├── deploy/                 -> systemd unit template
+├── scripts/create-bot-user.sh
+├── scripts/install-service.sh
+├── deploy/                 -> systemd unit for discord-sayer
 ├── docs/deploy.md          -> machine deploy guide
 ├── test/voice-join.test.js
 ├── test/watch-users.test.js
 ├── test/deploy.test.js
+├── test/setup-linux.test.js
 ├── examples/              -> original getting-started slash-command samples
 ├── commands.js            -> original slash-command payloads
 ├── game.js                -> original rock-paper-scissors helpers
