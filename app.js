@@ -1,71 +1,110 @@
 import 'dotenv/config';
-import express from 'express';
-import {
-  ButtonStyleTypes,
-  InteractionResponseFlags,
-  InteractionResponseType,
-  InteractionType,
-  MessageComponentTypes,
-  verifyKeyMiddleware,
-} from 'discord-interactions';
-import { getRandomEmoji, DiscordRequest } from './utils.js';
-import { getShuffledOptions, getResult } from './game.js';
+import { dirname, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ffmpegPath from 'ffmpeg-static';
+import { Client, Events, GatewayIntentBits } from 'discord.js';
+import { VoiceJoinTracker } from './voice-join.js';
+import { playJoinSound } from './play-sound.js';
 
-// Create an express app
-const app = express();
-// Get port, or default to 3000
-const PORT = process.env.PORT || 3000;
-// To keep track of our active games
-const activeGames = {};
+if (ffmpegPath) {
+  process.env.FFMPEG_PATH = ffmpegPath;
+}
 
-/**
- * Interactions endpoint URL where Discord will send HTTP requests
- * Parse request body and verifies incoming requests using discord-interactions package
- */
-app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async function (req, res) {
-  // Interaction id, type and data
-  const { id, type, data } = req.body;
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_SOUND = join(ROOT, 'assets', 'join.wav');
 
-  /**
-   * Handle verification requests
-   */
-  if (type === InteractionType.PING) {
-    return res.send({ type: InteractionResponseType.PONG });
+function resolveSoundPath() {
+  const configured = process.env.SOUND_PATH;
+  if (!configured) return DEFAULT_SOUND;
+  return isAbsolute(configured) ? configured : join(ROOT, configured);
+}
+
+function requireEnv(name) {
+  const value = process.env[name];
+  if (!value) {
+    console.error(`Missing required environment variable ${name}`);
+    process.exit(1);
   }
+  return value;
+}
 
-  /**
-   * Handle slash command requests
-   * See https://discord.com/developers/docs/interactions/application-commands#slash-commands
-   */
-  if (type === InteractionType.APPLICATION_COMMAND) {
-    const { name } = data;
+async function isBotUser(state) {
+  if (state.member?.user) return Boolean(state.member.user.bot);
+  try {
+    const user = await state.client.users.fetch(state.id);
+    return Boolean(user.bot);
+  } catch (error) {
+    console.warn(`Could not resolve whether ${state.id} is a bot; treating as a person`, error);
+    return false;
+  }
+}
 
-    // "test" command
-    if (name === 'test') {
-      // Send a message into the channel where command was triggered from
-      return res.send({
-        type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-        data: {
-          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
-          components: [
-            {
-              type: MessageComponentTypes.TEXT_DISPLAY,
-              // Fetches a random emoji to send from a helper function
-              content: `hello world ${getRandomEmoji()}`
-            }
-          ]
-        },
-      });
+async function seedGuild(tracker, guild) {
+  for (const state of guild.voiceStates.cache.values()) {
+    const isBot = await isBotUser(state);
+    tracker.seed(state.channelId, state.id, isBot);
+  }
+}
+
+const token = requireEnv('DISCORD_TOKEN');
+const soundPath = resolveSoundPath();
+const tracker = new VoiceJoinTracker();
+const guildQueues = new Map();
+
+function enqueueGuildPlayback(guildId, work) {
+  const previous = guildQueues.get(guildId) ?? Promise.resolve();
+  const next = previous.then(work, work).finally(() => {
+    if (guildQueues.get(guildId) === next) {
+      guildQueues.delete(guildId);
     }
+  });
+  guildQueues.set(guildId, next);
+  return next;
+}
 
-    console.error(`unknown command: ${name}`);
-    return res.status(400).json({ error: 'unknown command' });
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+});
+
+client.once(Events.ClientReady, async (readyClient) => {
+  for (const guild of readyClient.guilds.cache.values()) {
+    await seedGuild(tracker, guild);
   }
-
-  console.error('unknown interaction type', type);
-  return res.status(400).json({ error: 'unknown interaction type' });
+  console.log(`Logged in as ${readyClient.user.tag}. Watching voice channels for a second person.`);
+  console.log(`Join sound: ${soundPath}`);
 });
 
-app.listen(PORT, () => {
-  console.log('Listening on port', PORT);
+client.on(Events.GuildCreate, (guild) => {
+  seedGuild(tracker, guild).catch((error) => {
+    console.error(`Failed to seed voice occupancy for guild ${guild.id}:`, error);
+  });
 });
+
+client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
+  try {
+    const bot = newState.id === newState.client.user?.id || (await isBotUser(newState));
+    const triggered = tracker.handleVoiceState({
+      userId: newState.id,
+      isBot: bot,
+      oldChannelId: oldState.channelId,
+      newChannelId: newState.channelId,
+    });
+
+    for (const channelId of triggered) {
+      const channel =
+        newState.guild.channels.cache.get(channelId) ??
+        (await newState.guild.channels.fetch(channelId).catch(() => null));
+
+      if (!channel?.isVoiceBased()) {
+        console.warn(`Skipping join sound: ${channelId} is not a voice channel`);
+        continue;
+      }
+
+      await enqueueGuildPlayback(newState.guild.id, () => playJoinSound(channel, soundPath));
+    }
+  } catch (error) {
+    console.error('Voice state update failed:', error);
+  }
+});
+
+client.login(token);
