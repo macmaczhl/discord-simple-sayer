@@ -76,6 +76,10 @@ To regenerate the default chime:
 node scripts/generate-join-sound.js
 ```
 
+## Deploy
+
+See [docs/deploy.md](docs/deploy.md) for installing the bot on Linux as user `discord-sayer` in `/home/discord-sayer`, keeping `.env` off git, running it under systemd, and deploying `main` over SSH from GitHub Actions after tests pass. Host, port, SSH key, Node path, and `known_hosts` stay placeholders until those values are known.
+
 ## Tests
 
 Watched-user logic (first watched user, second watched user triggers, unwatched people ignored, pair separates and meets again, bot ignored) and `WATCH_USER_IDS` parsing are covered with Node's built-in test runner:
@@ -94,8 +98,15 @@ npm test
 ├── play-sound.js          -> join, play, leave
 ├── assets/join.wav        -> bundled join sound
 ├── scripts/generate-join-sound.js
+├── scripts/deploy.sh       -> pull main, test, and restart the bot
+├── scripts/create-bot-user.sh
+├── scripts/install-service.sh
+├── deploy/                 -> systemd unit for discord-sayer
+├── docs/deploy.md          -> machine deploy guide
 ├── test/voice-join.test.js
 ├── test/watch-users.test.js
+├── test/deploy.test.js
+├── test/setup-linux.test.js
 ├── examples/              -> original getting-started slash-command samples
 ├── commands.js            -> original slash-command payloads
 ├── game.js                -> original rock-paper-scissors helpers

@@ -1,0 +1,26 @@
+# systemd unit for Discord Simple Sayer on Linux.
+# The active release is /home/discord-sayer/current.
+# Replace REPLACE_WITH_NODE_PATH with the absolute Node.js 22.12+ binary
+# (`command -v node` as discord-sayer) before installing.
+# Copy to /etc/systemd/system/discord-simple-sayer.service
+# Prefer: sudo NODE_PATH=REPLACE_WITH_NODE_PATH ./scripts/install-service.sh
+
+[Unit]
+Description=Discord Simple Sayer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=discord-sayer
+Group=discord-sayer
+WorkingDirectory=/home/discord-sayer/current
+Environment=DOTENV_CONFIG_PATH=/home/discord-sayer/.env
+# Same process as `npm start` (`node app.js`). Use the Node binary from `command -v node`.
+ExecStart=REPLACE_WITH_NODE_PATH app.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
