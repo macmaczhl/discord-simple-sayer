@@ -1,108 +1,109 @@
-# Getting Started app for Discord
+# Discord Simple Sayer
 
-This project contains a basic rock-paper-scissors-style Discord app written in JavaScript, built for the [getting started guide](https://discord.com/developers/docs/getting-started).
+A Discord bot that joins a voice channel and plays a short sound when two configured users are in that channel together.
 
-![Demo of app](https://github.com/discord/discord-example-app/raw/main/assets/getting-started-demo.gif?raw=true)
+Set `WATCH_USER_IDS` to the two Discord user IDs to track. The sound plays once when those two users first share a voice channel. Other people joining does not play it. Later joins while those two users are already together do not replay it. The sound can play again only after one of the watched users leaves and the pair later share a channel again. The bot ignores its own voice state.
 
-## Project structure
-Below is a basic overview of the project structure:
+## Discord setup
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Open **Bot**, create a bot, and copy the token.
+3. No privileged gateway intents are required. The bot requests these gateway intents in code:
+   - **Guilds** (required to see servers and channels)
+   - **Guild Voice States** (required to see who is in voice channels)
+4. Invite the bot with the `bot` scope and these permissions:
+   - **View Channels**
+   - **Connect**
+   - **Speak**
+
+   Example invite URL (`CLIENT_ID` is the application ID):
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=CLIENT_ID&permissions=3146752&scope=bot
+   ```
+
+   `3146752` is View Channels + Connect + Speak.
+
+If the bot is missing **Connect** or **Speak** in a channel, it logs a warning and skips playback instead of crashing.
+
+## Environment variables
+
+Copy `.env.sample` to `.env` and fill in the values. Do not commit `.env`.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | yes | Bot token from the Developer Portal |
+| `WATCH_USER_IDS` | yes | Two Discord user IDs, comma-separated. The sound plays only when these two users share a voice channel |
+| `APP_ID` | setup | Application ID. Needed to build the invite URL. The running bot authenticates with the token |
+| `SOUND_PATH` | no | Path to the clip to play. Defaults to `assets/join.wav` |
+| `GUILD_ID` | no | Not required. The bot watches every server it has joined |
+| `PUBLIC_KEY` | no | Not used. The original getting-started HTTP interactions server is no longer the app entrypoint |
+
+## Install and run
+
+Node.js 22.12 or newer is required.
 
 ```
-├── examples    -> short, feature-specific sample apps
-│   ├── app.js  -> finished app.js code
-│   ├── button.js
-│   ├── command.js
-│   ├── modal.js
-│   ├── selectMenu.js
-├── .env.sample -> sample .env file
-├── app.js      -> main entrypoint for app
-├── commands.js -> slash command payloads + helpers
-├── game.js     -> logic specific to RPS
-├── utils.js    -> utility functions and enums
-├── package.json
-├── README.md
-└── .gitignore
-```
-
-## Running app locally
-
-Before you start, you'll need to install [NodeJS](https://nodejs.org/en/download/) and [create a Discord app](https://discord.com/developers/applications) with the proper permissions:
-- `applications.commands`
-- `bot` (with Send Messages enabled)
-
-
-Configuring the app is covered in detail in the [getting started guide](https://discord.com/developers/docs/getting-started).
-
-### Setup project
-
-First clone the project:
-```
-git clone https://github.com/discord/discord-example-app.git
-```
-
-Then navigate to its directory and install dependencies:
-```
-cd discord-example-app
 npm install
 ```
-### Get app credentials
 
-Fetch the credentials from your app's settings and add them to a `.env` file (see `.env.sample` for an example). You'll need your app ID (`APP_ID`), bot token (`DISCORD_TOKEN`), and public key (`PUBLIC_KEY`).
-
-Fetching credentials is covered in detail in the [getting started guide](https://discord.com/developers/docs/getting-started).
-
-> 🔑 Environment variables can be added to the `.env` file in Glitch or when developing locally, and in the Secrets tab in Replit (the lock icon on the left).
-
-### Install slash commands
-
-The commands for the example app are set up in `commands.js`. All of the commands in the `ALL_COMMANDS` array at the bottom of `commands.js` will be installed when you run the `register` command configured in `package.json`:
+Create `.env` from `.env.sample`, then start the bot:
 
 ```
-npm run register
+npm start
 ```
 
-### Run the app
-
-After your credentials are added, go ahead and run the app:
+For local development with auto-restart:
 
 ```
-node app.js
+npm run dev
 ```
 
-> ⚙️ A package [like `nodemon`](https://github.com/remy/nodemon), which watches for local changes and restarts your app, may be helpful while locally developing.
+To copy a user ID, enable Discord **User Settings → Advanced → Developer Mode**, then right-click the user and choose **Copy User ID**. Put both IDs in `WATCH_USER_IDS`.
 
-If you aren't following the [getting started guide](https://discord.com/developers/docs/getting-started), you can move the contents of `examples/app.js` (the finished `app.js` file) to the top-level `app.js`.
+Have those two users join the same voice channel. The bot should connect, play `assets/join.wav`, then leave. Other people joining that channel do not play the sound.
 
-### Set up interactivity
+## Replace the sound
 
-The project needs a public endpoint where Discord can send requests. To develop and test locally, you can use something like [`ngrok`](https://ngrok.com/) to tunnel HTTP traffic.
+Replace `assets/join.wav` with your own short clip, or set `SOUND_PATH` to another file.
 
-Install ngrok if you haven't already, then start listening on port `3000`:
+- `.wav`, `.mp3`, and similar files are converted with the bundled FFmpeg (`ffmpeg-static`).
+- An Ogg Opus file (`.ogg`) can be played without FFmpeg.
 
-```
-ngrok http 3000
-```
-
-You should see your connection open:
+To regenerate the default chime:
 
 ```
-Tunnel Status                 online
-Version                       2.0/2.0
-Web Interface                 http://127.0.0.1:4040
-Forwarding                    https://1234-someurl.ngrok.io -> localhost:3000
-
-Connections                  ttl     opn     rt1     rt5     p50     p90
-                              0       0       0.00    0.00    0.00    0.00
+node scripts/generate-join-sound.js
 ```
 
-Copy the forwarding address that starts with `https`, in this case `https://1234-someurl.ngrok.io`, then go to your [app's settings](https://discord.com/developers/applications).
+## Tests
 
-On the **General Information** tab, there will be an **Interactions Endpoint URL**. Paste your ngrok address there, and append `/interactions` to it (`https://1234-someurl.ngrok.io/interactions` in the example).
+Watched-user logic (first watched user, second watched user triggers, unwatched people ignored, pair separates and meets again, bot ignored) and `WATCH_USER_IDS` parsing are covered with Node's built-in test runner:
 
-Click **Save Changes**, and your app should be ready to run 🚀
+```
+npm test
+```
 
-## Other resources
-- Read **[the documentation](https://discord.com/developers/docs/intro)** for in-depth information about API features.
-- Browse the `examples/` folder in this project for smaller, feature-specific code examples
-- Join the **[Discord Developers server](https://discord.gg/discord-developers)** to ask questions about the API, attend events hosted by the Discord API team, and interact with other devs.
-- Check out **[community resources](https://discord.com/developers/docs/topics/community-resources#community-resources)** for language-specific tools maintained by community members.
+## Project structure
+
+```
+├── app.js                 -> gateway bot entrypoint
+├── voice-join.js          -> watched-user tracking and trigger logic
+├── watch-users.js         -> WATCH_USER_IDS parsing
+├── voice-permissions.js   -> Connect / Speak checks
+├── play-sound.js          -> join, play, leave
+├── assets/join.wav        -> bundled join sound
+├── scripts/generate-join-sound.js
+├── test/voice-join.test.js
+├── test/watch-users.test.js
+├── examples/              -> original getting-started slash-command samples
+├── commands.js            -> original slash-command payloads
+├── game.js                -> original rock-paper-scissors helpers
+└── utils.js               -> original Discord HTTP helpers
+```
+
+The files under `examples/`, plus `commands.js`, `game.js`, and `utils.js`, are leftover from the Discord getting-started example. The join-sound behavior lives in `app.js` and the voice modules.
+
+## Original example
+
+This repository started as a fork of [discord/discord-example-app](https://github.com/discord/discord-example-app). That HTTP interactions app is no longer the main entrypoint, because voice playback needs a gateway connection.
