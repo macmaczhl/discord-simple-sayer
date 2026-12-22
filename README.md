@@ -76,6 +76,10 @@ To regenerate the default chime:
 node scripts/generate-join-sound.js
 ```
 
+## Deploy
+
+See [docs/deploy.md](docs/deploy.md) for installing the bot on one machine, keeping `.env` off git, running it under systemd, and deploying `main` after tests pass. Machine-specific values are placeholders until the host OS, clone path, and SSH reachability are known.
+
 ## Tests
 
 Watched-user logic (first watched user, second watched user triggers, unwatched people ignored, pair separates and meets again, bot ignored) and `WATCH_USER_IDS` parsing are covered with Node's built-in test runner:
@@ -94,8 +98,12 @@ npm test
 ├── play-sound.js          -> join, play, leave
 ├── assets/join.wav        -> bundled join sound
 ├── scripts/generate-join-sound.js
+├── scripts/deploy.sh       -> pull main, test, and restart the bot
+├── deploy/                 -> systemd unit template
+├── docs/deploy.md          -> machine deploy guide
 ├── test/voice-join.test.js
 ├── test/watch-users.test.js
+├── test/deploy.test.js
 ├── examples/              -> original getting-started slash-command samples
 ├── commands.js            -> original slash-command payloads
 ├── game.js                -> original rock-paper-scissors helpers

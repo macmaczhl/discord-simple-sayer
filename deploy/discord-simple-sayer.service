@@ -1,0 +1,23 @@
+# systemd unit for Discord Simple Sayer.
+# Replace every REPLACE_WITH_* placeholder before installing.
+# Copy to /etc/systemd/system/discord-simple-sayer.service
+
+[Unit]
+Description=Discord Simple Sayer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=REPLACE_WITH_BOT_USER
+Group=REPLACE_WITH_BOT_USER
+WorkingDirectory=REPLACE_WITH_APP_DIR
+EnvironmentFile=REPLACE_WITH_APP_DIR/.env
+# Same process as `npm start` (`node app.js`). Use the Node binary from `which node`.
+ExecStart=REPLACE_WITH_NODE_PATH app.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
