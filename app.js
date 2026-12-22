@@ -5,6 +5,7 @@ import ffmpegPath from 'ffmpeg-static';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { VoiceJoinTracker } from './voice-join.js';
 import { playJoinSound } from './play-sound.js';
+import { parseWatchUserIds } from './watch-users.js';
 
 if (ffmpegPath) {
   process.env.FFMPEG_PATH = ffmpegPath;
@@ -48,7 +49,14 @@ async function seedGuild(tracker, guild) {
 
 const token = requireEnv('DISCORD_TOKEN');
 const soundPath = resolveSoundPath();
-const tracker = new VoiceJoinTracker();
+let watchUserIds;
+try {
+  watchUserIds = parseWatchUserIds(process.env.WATCH_USER_IDS);
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+const tracker = new VoiceJoinTracker(watchUserIds);
 const guildQueues = new Map();
 
 function enqueueGuildPlayback(guildId, work) {
@@ -70,7 +78,9 @@ client.once(Events.ClientReady, async (readyClient) => {
   for (const guild of readyClient.guilds.cache.values()) {
     await seedGuild(tracker, guild);
   }
-  console.log(`Logged in as ${readyClient.user.tag}. Watching voice channels for a second person.`);
+  console.log(
+    `Logged in as ${readyClient.user.tag}. Watching for users ${watchUserIds.join(' and ')} to share a voice channel.`,
+  );
   console.log(`Join sound: ${soundPath}`);
 });
 

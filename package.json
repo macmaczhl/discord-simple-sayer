@@ -2,7 +2,7 @@
   "name": "discord-simple-sayer",
   "private": true,
   "version": "1.0.0",
-  "description": "Discord bot that plays a sound when two people share a voice channel",
+  "description": "Discord bot that plays a sound when two configured users share a voice channel",
   "main": "app.js",
   "type": "module",
   "engines": {

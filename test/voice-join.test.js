@@ -9,6 +9,14 @@ import {
   missingVoicePlaybackPermissions,
 } from '../voice-permissions.js';
 
+const ALICE = '111111111111111111';
+const BOB = '222222222222222222';
+const CAROL = '333333333333333333';
+
+function createTracker() {
+  return new VoiceJoinTracker([ALICE, BOB]);
+}
+
 function join(tracker, userId, channelId, isBot = false) {
   return tracker.handleVoiceState({
     userId,
@@ -28,87 +36,94 @@ function leave(tracker, userId, channelId, isBot = false) {
 }
 
 describe('shouldPlayJoinSound', () => {
-  it('is false for the first person and true when the second person arrives', () => {
-    assert.equal(shouldPlayJoinSound(0, 1), false);
-    assert.equal(shouldPlayJoinSound(1, 2), true);
-  });
-
-  it('is false while the channel already has two or more people', () => {
-    assert.equal(shouldPlayJoinSound(2, 3), false);
-    assert.equal(shouldPlayJoinSound(3, 2), false);
+  it('is true only when the watched pair newly meet', () => {
+    assert.equal(shouldPlayJoinSound(false, false), false);
+    assert.equal(shouldPlayJoinSound(false, true), true);
+    assert.equal(shouldPlayJoinSound(true, true), false);
+    assert.equal(shouldPlayJoinSound(true, false), false);
   });
 });
 
-describe('VoiceJoinTracker join-count logic', () => {
-  it('does not trigger when the first person joins', () => {
-    const tracker = new VoiceJoinTracker();
-    assert.deepEqual(join(tracker, 'alice', 'general'), []);
+describe('VoiceJoinTracker watched-user logic', () => {
+  it('does not trigger when the first watched user joins', () => {
+    const tracker = createTracker();
+    assert.deepEqual(join(tracker, ALICE, 'general'), []);
     assert.equal(tracker.count('general'), 1);
+    assert.equal(tracker.bothPresent('general'), false);
   });
 
-  it('triggers when the second person joins', () => {
-    const tracker = new VoiceJoinTracker();
-    join(tracker, 'alice', 'general');
-    assert.deepEqual(join(tracker, 'bob', 'general'), ['general']);
-    assert.equal(tracker.count('general'), 2);
+  it('triggers when the second watched user joins the same channel', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
+    assert.deepEqual(join(tracker, BOB, 'general'), ['general']);
+    assert.equal(tracker.bothPresent('general'), true);
   });
 
-  it('does not retrigger when a third person joins', () => {
-    const tracker = new VoiceJoinTracker();
-    join(tracker, 'alice', 'general');
-    join(tracker, 'bob', 'general');
-    assert.deepEqual(join(tracker, 'carol', 'general'), []);
-    assert.equal(tracker.count('general'), 3);
+  it('does not trigger when two unwatched people share a channel', () => {
+    const tracker = createTracker();
+    assert.deepEqual(join(tracker, CAROL, 'general'), []);
+    assert.deepEqual(join(tracker, '444444444444444444', 'general'), []);
+    assert.equal(tracker.count('general'), 0);
   });
 
-  it('triggers again after the channel drops below 2 and later reaches 2', () => {
-    const tracker = new VoiceJoinTracker();
-    join(tracker, 'alice', 'general');
-    join(tracker, 'bob', 'general');
-    leave(tracker, 'bob', 'general');
-    assert.equal(tracker.count('general'), 1);
-    assert.deepEqual(join(tracker, 'carol', 'general'), ['general']);
+  it('does not trigger when an unwatched person joins a watched user', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
+    assert.deepEqual(join(tracker, CAROL, 'general'), []);
+    assert.equal(tracker.bothPresent('general'), false);
   });
 
-  it('ignores the bot when counting people and deciding to play', () => {
-    const tracker = new VoiceJoinTracker();
-    join(tracker, 'alice', 'general');
+  it('does not retrigger when another person joins after the watched pair meet', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
+    join(tracker, BOB, 'general');
+    assert.deepEqual(join(tracker, CAROL, 'general'), []);
+  });
+
+  it('triggers again after the watched pair separate and later meet again', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
+    join(tracker, BOB, 'general');
+    leave(tracker, BOB, 'general');
+    assert.equal(tracker.bothPresent('general'), false);
+    assert.deepEqual(join(tracker, BOB, 'general'), ['general']);
+  });
+
+  it('ignores the bot when deciding whether the watched pair met', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
     assert.deepEqual(join(tracker, 'sayer-bot', 'general', true), []);
-    assert.equal(tracker.count('general'), 1);
-
-    assert.deepEqual(join(tracker, 'bob', 'general'), ['general']);
+    assert.deepEqual(join(tracker, BOB, 'general'), ['general']);
     assert.deepEqual(join(tracker, 'sayer-bot', 'general', true), []);
-    assert.equal(tracker.count('general'), 2);
-
     leave(tracker, 'sayer-bot', 'general', true);
-    assert.equal(tracker.count('general'), 2);
-    assert.deepEqual(join(tracker, 'carol', 'general'), []);
+    assert.equal(tracker.bothPresent('general'), true);
+    assert.deepEqual(join(tracker, CAROL, 'general'), []);
   });
 
-  it('does not play on startup for a channel that is already at two people', () => {
-    const tracker = new VoiceJoinTracker();
-    tracker.seed('general', 'alice', false);
-    tracker.seed('general', 'bob', false);
+  it('does not play on startup when both watched users are already together', () => {
+    const tracker = createTracker();
+    tracker.seed('general', ALICE, false);
+    tracker.seed('general', BOB, false);
     tracker.seed('general', 'sayer-bot', true);
-    assert.equal(tracker.count('general'), 2);
-    assert.deepEqual(join(tracker, 'carol', 'general'), []);
+    assert.equal(tracker.bothPresent('general'), true);
+    assert.deepEqual(join(tracker, CAROL, 'general'), []);
   });
 
-  it('triggers independently when someone moves into a channel that reaches two', () => {
-    const tracker = new VoiceJoinTracker();
-    join(tracker, 'alice', 'general');
-    join(tracker, 'bob', 'lounge');
+  it('triggers when a watched user moves into the channel with the other watched user', () => {
+    const tracker = createTracker();
+    join(tracker, ALICE, 'general');
+    join(tracker, BOB, 'lounge');
     assert.deepEqual(
       tracker.handleVoiceState({
-        userId: 'bob',
+        userId: BOB,
         isBot: false,
         oldChannelId: 'lounge',
         newChannelId: 'general',
       }),
       ['general'],
     );
-    assert.equal(tracker.count('lounge'), 0);
-    assert.equal(tracker.count('general'), 2);
+    assert.equal(tracker.bothPresent('lounge'), false);
+    assert.equal(tracker.bothPresent('general'), true);
   });
 });
 

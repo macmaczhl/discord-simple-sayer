@@ -1,13 +1,21 @@
-const THRESHOLD = 2;
-
 /**
- * Tracks non-bot occupancy per voice channel and decides when a join sound
- * should play: only on the transition from fewer than 2 people to 2 or more.
+ * Tracks the two configured users per voice channel and decides when a join
+ * sound should play: only when both watched users are in the same channel,
+ * and only on the transition into that state.
  */
 export class VoiceJoinTracker {
-  constructor() {
+  /**
+   * @param {string[]} watchUserIds Exactly two Discord user IDs.
+   */
+  constructor(watchUserIds) {
+    if (!Array.isArray(watchUserIds) || watchUserIds.length !== 2) {
+      throw new Error('VoiceJoinTracker requires exactly two watched user IDs');
+    }
+    this.watchUserIds = new Set(watchUserIds.map(String));
     /** @type {Map<string, Set<string>>} */
     this.occupants = new Map();
+    /** @type {Set<string>} */
+    this.togetherChannels = new Set();
   }
 
   count(channelId) {
@@ -15,39 +23,61 @@ export class VoiceJoinTracker {
     return this.occupants.get(channelId)?.size ?? 0;
   }
 
-  /**
-   * Load current occupancy without treating it as a new crossing.
-   * Used when the bot starts so channels that already have 2+ people stay quiet
-   * until they drop below 2 and later reach 2 again.
-   */
-  seed(channelId, userId, isBot) {
-    if (!channelId || isBot) return;
-    this.#add(channelId, userId);
+  bothPresent(channelId) {
+    if (!channelId) return false;
+    const members = this.occupants.get(channelId);
+    if (!members) return false;
+    for (const userId of this.watchUserIds) {
+      if (!members.has(userId)) return false;
+    }
+    return true;
   }
 
   /**
-   * Apply a voice-state change. Bot users are ignored.
-   * Returns the channel IDs that just crossed from <2 to >=2 non-bot members.
+   * Load current occupancy without treating it as a new meeting.
+   * Used when the bot starts so a channel that already has both watched
+   * users stays quiet until they separate and later meet again.
+   */
+  seed(channelId, userId, isBot) {
+    if (!channelId || isBot || !this.#isWatched(userId)) return;
+    this.#add(channelId, userId);
+    this.#syncTogether(channelId);
+  }
+
+  /**
+   * Apply a voice-state change. Bots and users outside the watched pair
+   * are ignored. Returns channel IDs where the two watched users just met.
    */
   handleVoiceState({ userId, isBot, oldChannelId, newChannelId }) {
-    if (isBot) return [];
+    if (isBot || !this.#isWatched(userId)) return [];
 
     const triggered = [];
+    const affected = new Set();
 
     if (oldChannelId && oldChannelId !== newChannelId) {
       this.#remove(oldChannelId, userId);
+      affected.add(oldChannelId);
     }
 
     if (newChannelId && oldChannelId !== newChannelId) {
-      const before = this.count(newChannelId);
       this.#add(newChannelId, userId);
-      const after = this.count(newChannelId);
-      if (before < THRESHOLD && after >= THRESHOLD) {
-        triggered.push(newChannelId);
+      affected.add(newChannelId);
+    }
+
+    for (const channelId of affected) {
+      const wasTogether = this.togetherChannels.has(channelId);
+      const isTogether = this.bothPresent(channelId);
+      this.#syncTogether(channelId);
+      if (!wasTogether && isTogether) {
+        triggered.push(channelId);
       }
     }
 
     return triggered;
+  }
+
+  #isWatched(userId) {
+    return this.watchUserIds.has(String(userId));
   }
 
   #add(channelId, userId) {
@@ -56,19 +86,27 @@ export class VoiceJoinTracker {
       members = new Set();
       this.occupants.set(channelId, members);
     }
-    members.add(userId);
+    members.add(String(userId));
   }
 
   #remove(channelId, userId) {
     const members = this.occupants.get(channelId);
     if (!members) return;
-    members.delete(userId);
+    members.delete(String(userId));
     if (members.size === 0) {
       this.occupants.delete(channelId);
     }
   }
+
+  #syncTogether(channelId) {
+    if (this.bothPresent(channelId)) {
+      this.togetherChannels.add(channelId);
+    } else {
+      this.togetherChannels.delete(channelId);
+    }
+  }
 }
 
-export function shouldPlayJoinSound(previousCount, currentCount) {
-  return previousCount < THRESHOLD && currentCount >= THRESHOLD;
+export function shouldPlayJoinSound(wasTogether, isTogether) {
+  return !wasTogether && isTogether;
 }
