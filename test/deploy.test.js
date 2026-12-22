@@ -100,14 +100,15 @@ case "$1" in
 esac
 `,
     );
+    writeExecutable(join(stubBin, 'sudo'), '#!/bin/sh\nshift\nexec "$@"\n');
   });
 
   after(() => {
     rmSync(work, { recursive: true, force: true });
   });
 
-  function deploy(extraEnv = {}, extraPath = stubBin) {
-    return run('bash', [join(app, 'scripts', 'deploy.sh')], {
+  function deploy(extraEnv = {}, extraPath = stubBin, args = []) {
+    return run('bash', [join(app, 'scripts', 'deploy.sh'), ...args], {
       cwd: app,
       env: {
         ...process.env,
@@ -160,23 +161,50 @@ exec "${process.execPath}" "$@"
     assert.match(result.stderr, /Node\.js >=22\.12\.0/);
   });
 
-  it('updates to origin/main, keeps .env, runs tests, and restarts the service', () => {
+  it('activates the tested commit, keeps .env, and restarts the service', () => {
     writeFileSync(join(app, 'README.md'), 'updated on main\n');
     git(app, ['add', 'README.md']);
     git(app, ['commit', '-m', 'update main']);
+    const tested = git(app, ['rev-parse', 'HEAD']);
     git(app, ['push', 'origin', 'main']);
     git(app, ['reset', '--hard', 'HEAD~1']);
     assert.equal(readFileSync(join(app, 'README.md'), 'utf8'), 'fixture\n');
 
-    const result = deploy();
+    const result = deploy({}, stubBin, [tested]);
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(readFileSync(join(app, 'README.md'), 'utf8'), 'updated on main\n');
+    assert.equal(readFileSync(join(app, 'README.md'), 'utf8'), 'fixture\n');
+    assert.equal(readFileSync(join(app, 'current', 'README.md'), 'utf8'), 'updated on main\n');
     assert.equal(existsSync(envFile), true);
     assert.match(readFileSync(envFile, 'utf8'), /DISCORD_TOKEN=test-token-value/);
     assert.doesNotMatch(result.stdout + result.stderr, /test-token-value/);
     const systemctlLog = readFileSync(join(work, 'systemctl.log'), 'utf8');
     assert.match(systemctlLog, /restart discord-simple-sayer/);
     assert.match(systemctlLog, /is-active/);
+  });
+
+  it('skips a tested commit after main advances', () => {
+    const result = deploy({}, stubBin, [git(app, ['rev-parse', 'HEAD'])]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Skipping tested commit/);
+    assert.equal(readFileSync(join(app, 'current', 'README.md'), 'utf8'), 'updated on main\n');
+  });
+
+  it('keeps the active release when tests fail', () => {
+    git(app, ['reset', '--hard', 'origin/main']);
+    writeFileSync(join(app, 'README.md'), 'broken release\n');
+    writeFileSync(join(app, 'package.json'), JSON.stringify({
+      name: 'deploy-fixture',
+      scripts: { test: 'node -e "process.exit(1)"' },
+    }));
+    git(app, ['add', 'README.md', 'package.json']);
+    git(app, ['commit', '-m', 'broken release']);
+    git(app, ['push', 'origin', 'main']);
+
+    const result = deploy();
+    assert.notEqual(result.status, 0);
+    assert.equal(readFileSync(join(app, 'current', 'README.md'), 'utf8'), 'updated on main\n');
+    git(app, ['revert', '--no-edit', 'HEAD']);
+    git(app, ['push', 'origin', 'main']);
   });
 
   it('does not restart when DEPLOY_SKIP_RESTART=1', () => {

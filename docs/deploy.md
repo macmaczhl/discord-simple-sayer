@@ -37,11 +37,11 @@ Until the remaining placeholders exist, install and run the bot by hand. Do not 
 On the machine:
 
 ```
-node -v
-command -v node
+sudo -u discord-sayer -H node -v
+sudo -u discord-sayer -H sh -c 'command -v node; command -v npm'
 ```
 
-The version must be `v22.12.0` or newer. Record the absolute path as `REPLACE_WITH_NODE_PATH`. Install from [nodejs.org](https://nodejs.org/en/download/) or the distribution packages if they provide that version. The Node binary must be executable by `discord-sayer`.
+The version must be `v22.12.0` or newer. Record the absolute path as `REPLACE_WITH_NODE_PATH`. Install from [nodejs.org](https://nodejs.org/en/download/) or the distribution packages if they provide that version. Both Node and npm must be available to noninteractive SSH commands. For a bot-local installation, the deploy script also checks `/home/discord-sayer/.local/opt/node/bin`.
 
 `npm ci` may compile native addons used for voice playback. On Debian or Ubuntu, install git and build tools if needed:
 
@@ -99,8 +99,7 @@ The public HTTPS clone URL is enough to pull `main`. Later updates use `scripts/
 `.gitignore` already ignores `.env`. Never commit it.
 
 ```
-sudo -u discord-sayer cp /home/discord-sayer/.env.sample /home/discord-sayer/.env
-sudo -u discord-sayer chmod 600 /home/discord-sayer/.env
+sudo -u discord-sayer -H sh -c 'umask 077; test -e "$HOME/.env" || cp "$HOME/.env.sample" "$HOME/.env"; chmod 600 "$HOME/.env"'
 ```
 
 Edit `/home/discord-sayer/.env` and set at least:
@@ -112,25 +111,25 @@ WATCH_USER_IDS=<FIRST_USER_ID>,<SECOND_USER_ID>
 
 `APP_ID` is only needed to build the invite URL. `SOUND_PATH` is optional and defaults to `assets/join.wav`. `GUILD_ID` and `PUBLIC_KEY` are unused by the running bot.
 
-Confirm the bot starts once by hand:
+Prepare the first tested release after the deploy workflow has landed on `main`:
 
 ```
-cd /home/discord-sayer
-sudo -u discord-sayer npm ci
-sudo -u discord-sayer npm test
-sudo -u discord-sayer npm start
+sudo -u discord-sayer -H bash -c '
+  set -euo pipefail
+  cd "$HOME"
+  git fetch origin refs/heads/main:refs/remotes/origin/main
+  git show origin/main:scripts/deploy.sh | DEPLOY_SKIP_RESTART=1 bash
+'
 ```
-
-Stop that foreground process after you see `Logged in as ...`. Then install the systemd unit.
 
 ## 5. Install and start the systemd service
 
-`deploy/discord-simple-sayer.service` already sets `User=discord-sayer`, `Group=discord-sayer`, `WorkingDirectory=/home/discord-sayer`, and `EnvironmentFile=/home/discord-sayer/.env`. Replace only `REPLACE_WITH_NODE_PATH`.
+`deploy/discord-simple-sayer.service` runs the bot as `discord-sayer` from `/home/discord-sayer/current`. The bot loads `/home/discord-sayer/.env` under that account on each start.
 
 `ExecStart` runs `node app.js`, which is the same command as `npm start`. Using the Node binary lets systemd stop the bot cleanly.
 
 ```
-cd /home/discord-sayer
+cd /path/to/administrator-owned-checkout
 sudo NODE_PATH=REPLACE_WITH_NODE_PATH bash scripts/install-service.sh
 sudo systemctl status discord-simple-sayer
 ```
@@ -138,14 +137,13 @@ sudo systemctl status discord-simple-sayer
 `scripts/install-service.sh`:
 
 1. Writes `/etc/systemd/system/discord-simple-sayer.service` with `NODE_PATH`
-2. Installs `/etc/sudoers.d/discord-simple-sayer` so `discord-sayer` can restart and query that unit
-3. Enables the unit
-4. Starts it if `/home/discord-sayer/.env` exists
+2. Installs `/etc/sudoers.d/discord-simple-sayer` so `discord-sayer` can restart that unit
+3. Enables and starts the unit once a release and `/home/discord-sayer/.env` exist
 
-Logs:
+Use the logs to confirm the new process reaches `Logged in as ...`:
 
 ```
-journalctl -u discord-simple-sayer -f
+sudo journalctl -u discord-simple-sayer -f
 ```
 
 ## 6. Update script
@@ -153,7 +151,12 @@ journalctl -u discord-simple-sayer -f
 After the user, checkout, `.env`, and systemd unit exist:
 
 ```
-sudo -u discord-sayer -H bash -lc 'cd /home/discord-sayer && ./scripts/deploy.sh'
+sudo -u discord-sayer -H bash -c '
+  set -euo pipefail
+  cd "$HOME"
+  git fetch origin refs/heads/main:refs/remotes/origin/main
+  git show origin/main:scripts/deploy.sh | bash
+'
 ```
 
 The script:
@@ -162,9 +165,9 @@ The script:
 2. Requires Node.js 22.12+
 3. Requires `.env` with non-empty `DISCORD_TOKEN` and `WATCH_USER_IDS` (values are not printed)
 4. Refuses to run if tracked files have local changes
-5. Fetches `origin/main` and hard-resets the checkout to that commit (`.env` stays, because it is untracked)
-6. Runs `npm ci` and `npm test`
-7. Restarts `discord-simple-sayer` and checks that the unit is active
+5. Locks the deployment and fetches `origin/main`
+6. Runs `npm ci` and `npm test` in a new directory under `/home/discord-sayer/.releases`
+7. Switches `current` to the tested release, restarts the unit, and restores the preceding release if the restart fails
 
 GitHub Actions runs this script over SSH as `discord-sayer`. Override paths with `DEPLOY_APP_DIR`, `DEPLOY_ENV_FILE`, `DEPLOY_REMOTE`, `DEPLOY_BRANCH`, and `DEPLOY_SERVICE` only for tests. Set `DEPLOY_SKIP_RESTART=1` only when updating a checkout before the unit exists.
 
@@ -181,7 +184,7 @@ The chosen deploy method is GitHub Actions connecting over SSH and running `scri
 | `DEPLOY_KNOWN_HOSTS` | `REPLACE_WITH_KNOWN_HOSTS` |
 | `DEPLOY_PORT` | Optional. `REPLACE_WITH_DEPLOY_PORT` when SSH is not on port 22 |
 
-The workflow SSHs as `discord-sayer` and runs `./scripts/deploy.sh` in `/home/discord-sayer`.
+The workflow SSHs as `discord-sayer` and runs the deploy script from the tested commit. The deploy script skips that commit if it has been superseded on `main`.
 
 Do not commit host, port, key, or `known_hosts` values. Add the secrets in the GitHub repository under **Settings → Secrets and variables → Actions**.
 
@@ -189,8 +192,6 @@ The workflow:
 
 1. Runs `npm test` on Node.js 22.12 for pull requests and for pushes to `main`
 2. On `main` only, after tests pass, SSHs to the machine and deploys
-
-[Pull request #3](https://github.com/macmaczhl/discord-simple-sayer/pull/3) adds `.github/workflows/test.yml` and is not on `main` yet. This deploy workflow includes its own test job so it does not depend on that pull request. If both land, remove one of the duplicate test jobs.
 
 Create the deploy key on a trusted computer, not in the repository:
 
@@ -221,6 +222,6 @@ Verify that output out of band before saving it as a secret.
 1. Install Node.js 22.12+ and record `REPLACE_WITH_NODE_PATH`.
 2. Run `sudo bash scripts/create-bot-user.sh`.
 3. Copy the repository into `/home/discord-sayer` and create `.env`.
-4. Run `sudo NODE_PATH=REPLACE_WITH_NODE_PATH bash scripts/install-service.sh`.
-5. Run `scripts/deploy.sh` once as `discord-sayer`.
+4. Prepare a tested release as `discord-sayer` with `DEPLOY_SKIP_RESTART=1`.
+5. Run `sudo NODE_PATH=REPLACE_WITH_NODE_PATH bash scripts/install-service.sh` from a trusted administrator-owned checkout. Confirm the login message in the journal.
 6. Fill in `REPLACE_WITH_DEPLOY_HOST`, `REPLACE_WITH_DEPLOY_PORT` if needed, `REPLACE_WITH_DEPLOY_SSH_KEY`, and `REPLACE_WITH_KNOWN_HOSTS`, then add the Actions secrets and confirm a push to `main` restarts the bot.

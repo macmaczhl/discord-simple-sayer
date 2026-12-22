@@ -12,12 +12,13 @@ function run(script, args = []) {
 }
 
 describe('Linux bot user and service files', () => {
-  it('pins the systemd unit to discord-sayer and the home checkout', () => {
+  it('pins the systemd unit to discord-sayer and the active release', () => {
     const unit = readFileSync(join(ROOT, 'deploy', 'discord-simple-sayer.service'), 'utf8');
     assert.match(unit, /^User=discord-sayer$/m);
     assert.match(unit, /^Group=discord-sayer$/m);
-    assert.match(unit, /^WorkingDirectory=\/home\/discord-sayer$/m);
-    assert.match(unit, /^EnvironmentFile=\/home\/discord-sayer\/.env$/m);
+    assert.match(unit, /^Type=exec$/m);
+    assert.match(unit, /^WorkingDirectory=\/home\/discord-sayer\/current$/m);
+    assert.match(unit, /^Environment=DOTENV_CONFIG_PATH=\/home\/discord-sayer\/.env$/m);
     assert.match(unit, /^ExecStart=REPLACE_WITH_NODE_PATH app\.js$/m);
   });
 

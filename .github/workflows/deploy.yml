@@ -11,10 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  # CI workflow from https://github.com/macmaczhl/discord-simple-sayer/pull/3
-  # is not on main yet. This job runs the same npm test gate so deploy can land
-  # independently. If that CI pull request is merged later, drop this job or the
-  # other workflow to avoid running the suite twice on every pull request.
   test:
     name: npm test
     runs-on: ubuntu-latest
@@ -78,10 +74,20 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_COMMIT: ${{ github.sha }}
         run: |
           port=${DEPLOY_PORT:-22}
           ssh -i ~/.ssh/deploy_key -p "$port" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             "discord-sayer@$DEPLOY_HOST" \
-            "cd /home/discord-sayer && ./scripts/deploy.sh"
+            "bash -s -- '$DEPLOY_COMMIT'" <<'REMOTE'
+          set -euo pipefail
+          cd /home/discord-sayer
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          if [[ $(git rev-parse origin/main) != "$1" ]]; then
+            echo "Skipping tested commit $1 because origin/main advanced"
+            exit 0
+          fi
+          git show "$1:scripts/deploy.sh" | bash -s -- "$1"
+          REMOTE

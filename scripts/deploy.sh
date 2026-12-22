@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Pull origin/main into this checkout and restart the bot.
+# Prepare a tested release from origin/main and restart the bot.
 # Intended to run on the machine that hosts the bot. Does not print .env values.
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Production checkout is the discord-sayer home directory on Linux.
 DEFAULT_APP_DIR=/home/discord-sayer
 APP_DIR=${DEPLOY_APP_DIR:-$DEFAULT_APP_DIR}
@@ -26,9 +25,10 @@ require_cmd() {
 
 usage() {
   cat <<'EOF'
-Usage: scripts/deploy.sh
+Usage: scripts/deploy.sh [tested-commit]
 
-Fetch origin/main, install dependencies, run tests, and restart the bot service.
+Fetch origin/main and activate a release after dependencies and tests pass.
+Skip a tested commit if the remote branch has advanced.
 Default checkout: /home/discord-sayer (the discord-sayer user's home).
 Keeps the local .env file. Override paths with DEPLOY_APP_DIR, DEPLOY_ENV_FILE,
 DEPLOY_REMOTE, DEPLOY_BRANCH, and DEPLOY_SERVICE.
@@ -42,14 +42,22 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
-if [[ $# -gt 0 ]]; then
+if [[ $# -gt 1 ]]; then
   usage >&2
-  die "unexpected argument: $1"
+  die "expected at most one tested commit"
+fi
+
+expected_commit=${1:-}
+[[ -z "$expected_commit" || "$expected_commit" =~ ^[0-9a-f]{40}$ ]] || die "invalid tested commit"
+
+if [[ -x "$APP_DIR/.local/opt/node/bin/node" ]]; then
+  export PATH="$APP_DIR/.local/opt/node/bin:$PATH"
 fi
 
 require_cmd git
 require_cmd node
 require_cmd npm
+require_cmd flock
 
 node_version=$(node -p "process.versions.node")
 node_major=${node_version%%.*}
@@ -90,47 +98,82 @@ watch_user_ids=$(env_value WATCH_USER_IDS)
 [[ -n "$watch_user_ids" ]] || die "WATCH_USER_IDS is missing or empty in $ENV_FILE"
 
 cd "$APP_DIR"
+APP_DIR=$PWD
+release_dir="$APP_DIR/.releases"
+current="$APP_DIR/current"
+mkdir -p "$release_dir"
+exec 9>"$release_dir/deploy.lock"
+flock 9
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
   die "tracked files have local changes; use a dedicated deploy checkout"
 fi
 
 echo "Fetching ${REMOTE}/${BRANCH}"
-git fetch "$REMOTE" "$BRANCH"
-git checkout "$BRANCH"
-git reset --hard "${REMOTE}/${BRANCH}"
-
-[[ -f "$ENV_FILE" ]] || die "env file disappeared during update: $ENV_FILE"
-
-echo "Installing dependencies"
-npm ci
-
-echo "Running tests"
-npm test
-
-if [[ "${DEPLOY_SKIP_RESTART:-}" == "1" ]]; then
-  echo "Skipping service restart (DEPLOY_SKIP_RESTART=1)"
-  echo "Deployed $(git rev-parse --short HEAD) on ${BRANCH}"
+git fetch "$REMOTE" "refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH"
+commit=$(git rev-parse "refs/remotes/$REMOTE/$BRANCH")
+if [[ -n "$expected_commit" && "$commit" != "$expected_commit" ]]; then
+  echo "Skipping tested commit $expected_commit because ${REMOTE}/${BRANCH} is now $commit"
   exit 0
 fi
 
-require_cmd systemctl
+if [[ -e "$current" && ! -L "$current" ]]; then
+  die "$current must be a release symlink"
+fi
+previous=$(readlink "$current" || true)
+staging=$(mktemp -d "$release_dir/$commit.XXXXXXXX")
+pending_link="$staging.link"
+trap 'rm -f -- "$pending_link"; if [[ $(readlink "$current" || true) != "$staging" ]]; then rm -rf -- "$staging"; fi' EXIT
 
-restart_unit() {
-  if systemctl restart "$SERVICE"; then
-    return 0
-  fi
-  if command -v sudo >/dev/null 2>&1 && sudo -n systemctl restart "$SERVICE"; then
-    return 0
-  fi
-  return 1
+git archive "$commit" | tar -x -C "$staging"
+(
+  cd "$staging"
+  echo "Installing dependencies"
+  npm ci
+
+  echo "Running tests"
+  npm test
+)
+
+point_current_at() {
+  ln -s -- "$1" "$pending_link"
+  mv -Tf -- "$pending_link" "$current"
 }
 
-echo "Restarting ${SERVICE}"
-restart_unit || die "could not restart ${SERVICE}; install the systemd unit and grant restart permission"
+restart_unit() {
+  if [[ $(id -u) -eq 0 ]]; then
+    systemctl restart "$SERVICE"
+  else
+    sudo -n "$(command -v systemctl)" restart "$SERVICE"
+  fi
+}
 
-if systemctl is-active --quiet "$SERVICE"; then
-  echo "Deployed $(git rev-parse --short HEAD); ${SERVICE} is active"
-else
-  die "${SERVICE} is not active after restart"
+if [[ "${DEPLOY_SKIP_RESTART:-}" != "1" ]]; then
+  require_cmd systemctl
+  if [[ $(id -u) -ne 0 ]]; then
+    require_cmd sudo
+  fi
 fi
+point_current_at "$staging"
+if [[ "${DEPLOY_SKIP_RESTART:-}" == "1" ]]; then
+  echo "Skipping service restart (DEPLOY_SKIP_RESTART=1)"
+else
+  echo "Restarting ${SERVICE}"
+  if ! restart_unit || ! systemctl is-active --quiet "$SERVICE"; then
+    if [[ -n "$previous" ]]; then
+      point_current_at "$previous"
+      restart_unit || echo "deploy: could not restart the previous release" >&2
+    else
+      rm -- "$current"
+    fi
+    die "${SERVICE} failed to start"
+  fi
+fi
+
+# Preserve the preceding release and clean up older deploy-created directories.
+for release in "$release_dir"/????????????????????????????????????????.????????; do
+  if [[ -d "$release" && "$release" != "$staging" && "$release" != "$previous" ]]; then
+    rm -rf -- "$release"
+  fi
+done
+echo "Deployed ${commit:0:12} on ${BRANCH}"
